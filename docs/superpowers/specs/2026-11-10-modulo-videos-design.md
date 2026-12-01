@@ -9,7 +9,8 @@
 >
 > | Pieza | Cómo funciona |
 > |---|---|
-> | Subida | Navegador → `POST /api/videos/subir` → servidor → S3 `videos/originales/{id}` (sin CORS) |
+> | Subida | Navegador → `POST /api/videos/subir` → servidor → S3 `videos/originales/{id}` (sin CORS). **Máximo 20 MB** (`MAX_MB_VIDEO` en `lib/videos/reglas.ts`), validado en el navegador y en el servidor |
+> | Editar título | Botón de lápiz en la lista. Lo puede editar quien subió el video (con `subir_videos`) o quien tenga `eliminar_videos`. Al guardar se invalida el caché del reproductor |
 > | Conversión | Worker en el proceso de Next con ffmpeg: 1 núcleo por defecto, prioridad baja, formatos de entrada restringidos |
 > | Almacenamiento | `videos/convertidos/{id}/video.mp4` y `poster.jpg`. **Todo el bucket sigue privado** (no se tocan los bloqueos de acceso público) |
 > | Reproductor | `GET /embed/{id}` en Autogestión (público, sin sesión): un HTML de pocos KB con CSS y JS adentro, autorizados por hash en la CSP, y con `frame-ancestors` real |
@@ -25,6 +26,7 @@
 > **Cloudflare (recomendado, lo configura quien administre Cloudflare):** una Cache Rule para `autogestion.tiempo.hn/embed/*` con "Eligible for cache" y Edge TTL "Use cache-control header". Sin ella funciona igual, pero cada vista llega al servidor (barato gracias al caché en memoria). Después de desplegar, revisar en Safari o en incógnito que Cloudflare no muestre un desafío anti-bots dentro del iframe; si pasa, excluir `/embed/*` de los desafíos.
 >
 > ### Historial de decisiones al implementar
+> - 2026-12-01: el límite de subida bajó de 1 GB a **20 MB**, para videos livianos y costo de entrega bajo. Con eso deja de aplicar el tope de 100 MB de Cloudflare. También se agregó la edición del título. Las reglas compartidas entre navegador y servidor viven en `lib/videos/reglas.ts`.
 > - Variable `VIDEOS_FRAME_ANCESTORS`, explicada arriba.
 > - Los permisos los inserta la propia migración (`INSERT IGNORE`) y también están en `seed.ts`.
 > - Eliminar: con `eliminar_videos` se borra cualquier video. Sin ese permiso, cada quien puede borrar **sus propias** subidas que no llegaron a `LISTO`.

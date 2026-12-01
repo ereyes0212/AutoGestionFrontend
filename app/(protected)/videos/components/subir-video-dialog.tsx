@@ -15,9 +15,8 @@ import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { MAX_BYTES_VIDEO, MAX_MB_VIDEO, MAX_TITULO, MENSAJE_LIMITE, validarTitulo } from "@/lib/videos/reglas";
 import { formatoTamano } from "./formato";
-
-const MAX_BYTES = 1024 ** 3;
 
 type Props = {
   abierto: boolean;
@@ -86,31 +85,35 @@ export default function SubirVideoDialog({ abierto, onOpenChange, onSubido }: Pr
     onOpenChange(valor);
   }
 
+  function rechazarArchivo(mensaje: string) {
+    setError(mensaje);
+    setArchivo(null);
+    if (inputArchivo.current) inputArchivo.current.value = "";
+  }
+
   function elegirArchivo(file: File | null) {
     setError(null);
-    if (file && file.size > MAX_BYTES) {
-      setError("El archivo supera 1 GB.");
-      setArchivo(null);
-      return;
+    if (file && file.size > MAX_BYTES_VIDEO) {
+      return rechazarArchivo(`${MENSAJE_LIMITE} (este pesa ${formatoTamano(file.size)}).`);
     }
     if (file && file.type && !file.type.startsWith("video/")) {
-      setError("El archivo no parece un video.");
-      setArchivo(null);
-      return;
+      return rechazarArchivo("El archivo no parece un video.");
     }
     setArchivo(file);
-    if (file && !titulo.trim()) setTitulo(file.name.replace(/\.[^.]+$/, "").slice(0, 200));
+    if (file && !titulo.trim()) setTitulo(file.name.replace(/\.[^.]+$/, "").slice(0, MAX_TITULO));
   }
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
-    if (!archivo || !titulo.trim()) return;
+    const tituloValido = validarTitulo(titulo);
+    if (!archivo) return;
+    if (!tituloValido.ok) return setError(tituloValido.error);
     setError(null);
     setSubiendo(true);
     setProgreso({ cargado: 0, total: archivo.size });
 
     try {
-      await enviarVideo(archivo, titulo.trim(), (cargado, total) => setProgreso({ cargado, total }), xhrRef);
+      await enviarVideo(archivo, tituloValido.valor, (cargado, total) => setProgreso({ cargado, total }), xhrRef);
       toast({ title: "Video subido", description: "Se está procesando. El código aparece cuando esté listo." });
       reiniciar();
       onOpenChange(false);
@@ -134,7 +137,7 @@ export default function SubirVideoDialog({ abierto, onOpenChange, onSubido }: Pr
           <DialogHeader>
             <DialogTitle>Subir video</DialogTitle>
             <DialogDescription>
-              Máximo 1 GB. Se convierte automáticamente para que se reproduzca en cualquier navegador.
+              Máximo {MAX_MB_VIDEO} MB. Se convierte automáticamente para que se reproduzca en cualquier navegador.
             </DialogDescription>
           </DialogHeader>
 
@@ -148,6 +151,9 @@ export default function SubirVideoDialog({ abierto, onOpenChange, onSubido }: Pr
               disabled={subiendo}
               onChange={(e) => elegirArchivo(e.target.files?.[0] ?? null)}
             />
+            <p className="text-xs text-muted-foreground">
+              Si pesa más de {MAX_MB_VIDEO} MB, recórtalo o expórtalo en menor calidad antes de subirlo.
+            </p>
           </div>
 
           <div className="grid gap-2">
@@ -155,7 +161,7 @@ export default function SubirVideoDialog({ abierto, onOpenChange, onSubido }: Pr
             <Input
               id="video-titulo"
               value={titulo}
-              maxLength={200}
+              maxLength={MAX_TITULO}
               disabled={subiendo}
               placeholder="Ej. Accidente en el bulevar del norte"
               onChange={(e) => setTitulo(e.target.value)}

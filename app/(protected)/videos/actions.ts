@@ -9,6 +9,7 @@ import { getUrlApp, getVideosBucketConfig } from "@/lib/videos/config";
 import { generarCodigoEmbed } from "@/lib/videos/embed";
 import { cacheEmbed } from "@/lib/videos/embed-server";
 import { clavePoster, claveVideoMp4, esIdVideoValido } from "@/lib/videos/keys";
+import { puedeEditarTitulo, validarTitulo } from "@/lib/videos/reglas";
 import { borrarObjetos, tamanoObjeto } from "@/lib/videos/storage";
 import { despertarWorker } from "@/lib/videos/worker";
 import type { Resultado, VideoFila } from "./types";
@@ -102,6 +103,36 @@ export async function reintentarVideo(id: string): Promise<Resultado> {
     return { ok: true, data: undefined };
   } catch (e) {
     return errorInterno("reintentarVideo", e);
+  }
+}
+
+// ─── Editar título ───────────────────────────────────────────────────────────
+
+export async function editarTituloVideo(id: string, titulo: string): Promise<Resultado<{ titulo: string }>> {
+  const [session, permisos] = await Promise.all([getSession(), getSessionPermisos()]);
+  if (!session?.IdEmpleado) return { ok: false, error: "No autenticado" };
+  if (!esIdVideoValido(id)) return { ok: false, error: "Video inválido" };
+
+  const validado = validarTitulo(titulo);
+  if (!validado.ok) return { ok: false, error: validado.error };
+
+  try {
+    const video = await prisma.video.findUnique({ where: { id }, select: { creadorEmpleadoId: true } });
+    if (!video) return { ok: false, error: "Video no encontrado" };
+
+    const permitido = puedeEditarTitulo({
+      puedeSubir: !!permisos?.includes("subir_videos"),
+      puedeEliminar: !!permisos?.includes("eliminar_videos"),
+      esCreador: video.creadorEmpleadoId === session.IdEmpleado,
+    });
+    if (!permitido) return { ok: false, error: "No tienes permiso para editar este video" };
+
+    await prisma.video.update({ where: { id }, data: { titulo: validado.valor } });
+    // El reproductor muestra el título: que el cambio se vea sin esperar los 10 min de caché.
+    cacheEmbed.invalidar(id);
+    return { ok: true, data: { titulo: validado.valor } };
+  } catch (e) {
+    return errorInterno("editarTituloVideo", e);
   }
 }
 

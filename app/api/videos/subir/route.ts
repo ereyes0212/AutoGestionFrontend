@@ -1,6 +1,6 @@
 // Subida de videos: navegador → este servidor → S3 (mismo patrón que facturas y firmas,
-// sin CORS en el bucket). Para aguantar archivos de hasta 1 GB, el cuerpo se recibe por
-// streaming a un archivo temporal (no se carga en memoria ni se pasa a base64).
+// sin CORS en el bucket). El cuerpo se recibe por streaming a un archivo temporal (no se carga
+// en memoria ni se pasa a base64) y se corta apenas supera el límite (MAX_MB_VIDEO, 20 MB).
 //
 // El navegador envía el archivo crudo como cuerpo, con el título y el nombre en cabeceras:
 //   X-Video-Titulo, X-Video-Nombre (ambas con encodeURIComponent)
@@ -16,8 +16,9 @@ import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
 import { getSession, getSessionPermisos } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { getVideosBucketConfig, MAX_BYTES_VIDEO } from "@/lib/videos/config";
+import { getVideosBucketConfig } from "@/lib/videos/config";
 import { claveOriginal } from "@/lib/videos/keys";
+import { MAX_BYTES_VIDEO, MENSAJE_LIMITE, validarTitulo } from "@/lib/videos/reglas";
 import { borrarObjetos, subirArchivo } from "@/lib/videos/storage";
 import { despertarWorker } from "@/lib/videos/worker";
 
@@ -59,15 +60,15 @@ export async function POST(req: Request) {
   if (!esMismoOrigen(req)) return error(403, "Origen no permitido");
 
   // Cabecera obligatoria: un formulario HTML de otro sitio no puede enviarla.
-  const titulo = cabecera(req, "x-video-titulo")?.trim();
-  if (titulo === undefined) return error(400, "Falta el título");
-  if (!titulo) return error(400, "El título es obligatorio");
-  if (titulo.length > 200) return error(400, "El título admite máximo 200 caracteres");
+  const tituloCrudo = cabecera(req, "x-video-titulo");
+  if (tituloCrudo === null) return error(400, "Falta el título");
+  const titulo = validarTitulo(tituloCrudo);
+  if (!titulo.ok) return error(400, titulo.error);
   const nombreArchivo = (cabecera(req, "x-video-nombre")?.trim() || "video").slice(0, 255);
 
   const declarado = Number(req.headers.get("content-length"));
   if (!Number.isFinite(declarado) || declarado <= 0) return error(411, "Falta el tamaño del archivo");
-  if (declarado > MAX_BYTES_VIDEO) return error(413, "El archivo supera 1 GB");
+  if (declarado > MAX_BYTES_VIDEO) return error(413, MENSAJE_LIMITE);
   if (!req.body) return error(400, "No se recibió el archivo");
 
   const id = randomUUID();
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
   await prisma.video.create({
     data: {
       id,
-      titulo,
+      titulo: titulo.valor,
       nombreOriginal: nombreArchivo,
       tamanoBytes: BigInt(declarado),
       claveOriginal: clave,
@@ -97,13 +98,13 @@ export async function POST(req: Request) {
     const contador = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         bytes += chunk.length;
-        cb(bytes > MAX_BYTES_VIDEO ? new ErrorUsuario("El archivo supera 1 GB") : null, chunk);
+        cb(bytes > MAX_BYTES_VIDEO ? new ErrorUsuario(MENSAJE_LIMITE) : null, chunk);
       },
     });
     await pipeline(Readable.fromWeb(req.body as WebReadableStream<Uint8Array>), contador, fs.createWriteStream(archivo));
     if (bytes === 0) throw new ErrorUsuario("El archivo está vacío");
 
-    // El original es privado: nunca lo sirve CloudFront.
+    // El original es privado: nunca se entrega a los lectores.
     await subirArchivo(archivo, clave, "application/octet-stream", "private, no-store");
 
     await prisma.video.update({ where: { id }, data: { estado: "EN_COLA", tamanoBytes: BigInt(bytes) } });
@@ -114,7 +115,7 @@ export async function POST(req: Request) {
     await prisma.video.delete({ where: { id } }).catch(() => undefined);
     await borrarObjetos([clave]).catch(() => undefined);
 
-    if (e instanceof ErrorUsuario) return error(400, e.message);
+    if (e instanceof ErrorUsuario) return error(e.message === MENSAJE_LIMITE ? 413 : 400, e.message);
     const mensaje = e instanceof Error ? e.message : "";
     if (/^(Falta la variable|En desarrollo debes configurar)/.test(mensaje)) return error(500, mensaje);
     return error(500, "No se pudo guardar el video. Intenta de nuevo.");

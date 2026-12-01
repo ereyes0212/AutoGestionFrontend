@@ -1,6 +1,5 @@
 import { normalizarPrefijo } from "./keys";
 
-export const MAX_BYTES_VIDEO = 1024 ** 3; // 1 GB
 export const MAX_INTENTOS = 3;
 
 /** Cuánto vale la URL firmada de S3 que recibe el lector (si las credenciales duran menos, se acorta). */

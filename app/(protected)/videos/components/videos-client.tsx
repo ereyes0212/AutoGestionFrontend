@@ -16,11 +16,13 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { Code2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { puedeEditarTitulo } from "@/lib/videos/reglas";
+import { Code2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { eliminarVideo, listarVideos, reintentarVideo } from "../actions";
 import type { VideoFila } from "../types";
 import CodigoVideoDialog from "./codigo-video-dialog";
+import EditarTituloDialog from "./editar-titulo-dialog";
 import { CLASE_ESTADO, ETIQUETA_ESTADO, formatoDuracion, formatoFecha, formatoTamano } from "./formato";
 import SubirVideoDialog from "./subir-video-dialog";
 
@@ -50,6 +52,7 @@ export default function VideosClient({ inicial, idEmpleado, puedeSubir, puedeEli
   const [filtro, setFiltro] = useState("");
   const [subirAbierto, setSubirAbierto] = useState(false);
   const [videoCodigo, setVideoCodigo] = useState<VideoFila | null>(null);
+  const [videoEditar, setVideoEditar] = useState<VideoFila | null>(null);
   const [videoEliminar, setVideoEliminar] = useState<VideoFila | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
 
@@ -77,6 +80,9 @@ export default function VideosClient({ inicial, idEmpleado, puedeSubir, puedeEli
 
   const puedeEliminarVideo = (v: VideoFila) =>
     v.estado !== "PROCESANDO" && (puedeEliminar || (v.creadorEmpleadoId === idEmpleado && v.estado !== "LISTO"));
+
+  const puedeEditarVideo = (v: VideoFila) =>
+    puedeEditarTitulo({ puedeSubir, puedeEliminar, esCreador: v.creadorEmpleadoId === idEmpleado });
 
   async function reintentar(v: VideoFila) {
     setOcupado(v.id);
@@ -109,6 +115,18 @@ export default function VideosClient({ inicial, idEmpleado, puedeSubir, puedeEli
         {v.estado === "ERROR" && puedeSubir && (
           <Button size="sm" variant="outline" disabled={ocupado === v.id} onClick={() => reintentar(v)} className="gap-1">
             <RotateCcw className="h-4 w-4" /> Reintentar
+          </Button>
+        )}
+        {puedeEditarVideo(v) && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={ocupado === v.id}
+            onClick={() => setVideoEditar(v)}
+            aria-label={`Editar título de ${v.titulo}`}
+            title="Editar título"
+          >
+            <Pencil className="h-4 w-4" />
           </Button>
         )}
         {puedeEliminarVideo(v) && (
@@ -213,6 +231,7 @@ export default function VideosClient({ inicial, idEmpleado, puedeSubir, puedeEli
 
       <SubirVideoDialog abierto={subirAbierto} onOpenChange={setSubirAbierto} onSubido={refrescar} />
       <CodigoVideoDialog video={videoCodigo} onOpenChange={(a) => !a && setVideoCodigo(null)} />
+      <EditarTituloDialog video={videoEditar} onOpenChange={(a) => !a && setVideoEditar(null)} onGuardado={refrescar} />
 
       <AlertDialog open={!!videoEliminar} onOpenChange={(a) => !a && setVideoEliminar(null)}>
         <AlertDialogContent>
