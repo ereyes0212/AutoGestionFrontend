@@ -123,6 +123,11 @@ async function main() {
     { nombre: "subir_videos", descripcion: "Permiso para subir videos y reintentar los que fallaron" },
     { nombre: "eliminar_videos", descripcion: "Permiso para eliminar videos" },
 
+    // Biblioteca de fotos
+    { nombre: "ver_fotos", descripcion: "Permiso para ver la biblioteca de fotos, buscarlas y descargarlas" },
+    { nombre: "subir_fotos", descripcion: "Permiso para subir fotos, crear categorias y editar o eliminar sus propias fotos" },
+    { nombre: "eliminar_fotos", descripcion: "Permiso para editar y eliminar cualquier foto de la biblioteca" },
+
   ];
 
   const permisoIds: string[] = [];

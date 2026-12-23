@@ -32,6 +32,7 @@ export const config = {
         "/solicitudes/:path*",
         "/voucher-pago/:path*",
         "/videos/:path*",
+        "/biblioteca-fotos/:path*",
         "/reset-password",
     ],
 };
