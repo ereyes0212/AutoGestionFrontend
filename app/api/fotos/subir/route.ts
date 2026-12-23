@@ -1,11 +1,12 @@
 // Subida a la biblioteca de fotos: navegador → este servidor → S3 (mismo patrón que videos y
 // facturas, sin CORS en el bucket).
 //
-// El navegador manda un multipart/form-data con:
-//   archivo     la foto original (JPG, PNG o WebP, máx. MAX_MB_FOTO)
-//   miniatura   JPEG chico que genera el navegador para la cuadrícula
-//   nombre, categoriaId, ancho, alto
-// y la cabecera X-Foto-Subida: 1 (un formulario HTML de otro sitio no puede enviarla).
+// El navegador envía como cuerpo crudo la miniatura seguida de la foto original, con los datos en
+// cabeceras (los textos con encodeURIComponent):
+//   X-Foto-Miniatura-Bytes          cuántos bytes del inicio son la miniatura (JPEG chico)
+//   X-Foto-Nombre, X-Foto-Archivo   nombre en la biblioteca y nombre del archivo original
+//   X-Foto-Categoria, X-Foto-Ancho, X-Foto-Alto
+// Un formulario HTML de otro sitio no puede enviar esas cabeceras.
 
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -19,15 +20,13 @@ import {
   MAX_BYTES_MINIATURA,
   MENSAJE_LIMITE,
   MENSAJE_TIPO,
+  separarCuerpoSubida,
   validarNombreFoto,
 } from "@/lib/fotos/reglas";
 import { borrarObjetos, subirObjeto } from "@/lib/fotos/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-/** Margen para los campos de texto y los separadores del multipart. */
-const MARGEN_FORMULARIO = 64 * 1024;
 
 function error(status: number, mensaje: string) {
   return NextResponse.json({ ok: false, error: mensaje }, { status });
@@ -45,57 +44,64 @@ function esMismoOrigen(req: Request): boolean {
   }
 }
 
-/** Archivo del formulario (sin `instanceof`: la clase File puede venir de otro módulo de undici). */
-function esArchivo(valor: FormDataEntryValue | null): valor is File {
-  return typeof valor === "object" && valor !== null && typeof (valor as Blob).arrayBuffer === "function";
+function cabecera(req: Request, nombre: string): string | null {
+  const valor = req.headers.get(nombre);
+  if (valor === null) return null;
+  try {
+    return decodeURIComponent(valor);
+  } catch {
+    return "";
+  }
 }
 
-function dimension(valor: FormDataEntryValue | null): number | null {
-  const n = typeof valor === "string" ? Number.parseInt(valor, 10) : NaN;
-  return Number.isInteger(n) && n > 0 && n <= 100_000 ? n : null;
+function entero(valor: string | null, maximo: number): number | null {
+  const n = valor && /^\d+$/.test(valor) ? Number(valor) : NaN;
+  return Number.isInteger(n) && n > 0 && n <= maximo ? n : null;
 }
 
 export async function POST(req: Request) {
   const [session, permisos] = await Promise.all([getSession(), getSessionPermisos()]);
   if (!session?.IdEmpleado) return error(401, "No autenticado");
   if (!permisos?.includes("subir_fotos")) return error(403, "No tienes permiso para subir fotos");
-  if (!esMismoOrigen(req) || req.headers.get("x-foto-subida") !== "1") return error(403, "Origen no permitido");
+  if (!esMismoOrigen(req)) return error(403, "Origen no permitido");
+
+  // Cabecera obligatoria: un formulario HTML de otro sitio no puede enviarla.
+  const nombreCrudo = cabecera(req, "x-foto-nombre");
+  if (nombreCrudo === null) return error(400, "Falta el nombre");
+  const nombre = validarNombreFoto(nombreCrudo);
+  if (!nombre.ok) return error(400, nombre.error);
+
+  const categoriaId = req.headers.get("x-foto-categoria");
+  if (!esIdValido(categoriaId)) return error(400, "Elige una categoría");
+
+  const largoMiniatura = entero(req.headers.get("x-foto-miniatura-bytes"), Number.MAX_SAFE_INTEGER);
+  if (!largoMiniatura) return error(400, "No se recibió la vista previa");
+  if (largoMiniatura > MAX_BYTES_MINIATURA) return error(413, "La vista previa es demasiado grande");
 
   const declarado = Number(req.headers.get("content-length"));
   if (!Number.isFinite(declarado) || declarado <= 0) return error(411, "Falta el tamaño del archivo");
-  if (declarado > MAX_BYTES_FOTO + MAX_BYTES_MINIATURA + MARGEN_FORMULARIO) return error(413, MENSAJE_LIMITE);
+  if (declarado - largoMiniatura > MAX_BYTES_FOTO) return error(413, MENSAJE_LIMITE);
 
-  let form: FormData;
+  let cuerpo: Buffer;
   try {
-    form = await req.formData();
+    cuerpo = Buffer.from(await req.arrayBuffer());
   } catch {
-    return error(400, "No se pudo leer el formulario");
+    return error(400, "No se pudo recibir la foto");
   }
 
-  const archivo = form.get("archivo");
-  const miniatura = form.get("miniatura");
-  if (!esArchivo(archivo) || archivo.size === 0) return error(400, "No se recibió la foto");
-  if (archivo.size > MAX_BYTES_FOTO) return error(413, MENSAJE_LIMITE);
-  if (!esArchivo(miniatura) || miniatura.size === 0) return error(400, "No se recibió la vista previa");
-  if (miniatura.size > MAX_BYTES_MINIATURA) return error(413, "La vista previa es demasiado grande");
+  const partes = separarCuerpoSubida(cuerpo, largoMiniatura);
+  if (!partes) return error(400, "No se recibió la foto");
+  const { miniatura: bytesMiniatura, original: bytesFoto } = partes;
+  if (bytesFoto.length > MAX_BYTES_FOTO) return error(413, MENSAJE_LIMITE);
 
-  const nombre = validarNombreFoto(form.get("nombre"));
-  if (!nombre.ok) return error(400, nombre.error);
-
-  const categoriaId = form.get("categoriaId");
-  if (!esIdValido(categoriaId)) return error(400, "Elige una categoría");
-
-  const bytesFoto = Buffer.from(await archivo.arrayBuffer());
   const tipo = detectarTipoImagen(bytesFoto);
   if (!tipo) return error(415, MENSAJE_TIPO);
-
-  const bytesMiniatura = Buffer.from(await miniatura.arrayBuffer());
   if (detectarTipoImagen(bytesMiniatura) !== "image/jpeg") return error(400, "La vista previa no es válida");
 
   const categoria = await prisma.categoriaFoto.findUnique({ where: { id: categoriaId }, select: { id: true } });
   if (!categoria) return error(400, "La categoría ya no existe. Recarga la página.");
 
-  const nombreOriginal = (archivo.name?.trim() || "foto").slice(0, 255);
+  const nombreOriginal = (cabecera(req, "x-foto-archivo")?.trim() || "foto").slice(0, 255);
   const id = randomUUID();
   let claves: { original: string; miniatura: string };
   try {
@@ -117,8 +123,8 @@ export async function POST(req: Request) {
         nombreOriginal,
         tipoMime: tipo,
         tamanoBytes: bytesFoto.length,
-        ancho: dimension(form.get("ancho")),
-        alto: dimension(form.get("alto")),
+        ancho: entero(req.headers.get("x-foto-ancho"), 100_000),
+        alto: entero(req.headers.get("x-foto-alto"), 100_000),
         claveOriginal: claves.original,
         claveMiniatura: claves.miniatura,
         creadorEmpleadoId: session.IdEmpleado,
