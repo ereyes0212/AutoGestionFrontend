@@ -56,6 +56,21 @@ export function detectarTipoImagen(bytes: Uint8Array): TipoFoto | null {
   return null;
 }
 
+/**
+ * Separa el cuerpo de la subida: los primeros `largoMiniatura` bytes son la miniatura y el resto
+ * es la foto original. Devuelve null si falta alguna de las dos.
+ */
+export function separarCuerpoSubida<T extends Uint8Array>(
+  cuerpo: T,
+  largoMiniatura: number,
+): { miniatura: T; original: T } | null {
+  if (!Number.isInteger(largoMiniatura) || largoMiniatura <= 0 || cuerpo.length <= largoMiniatura) return null;
+  return {
+    miniatura: cuerpo.subarray(0, largoMiniatura) as T,
+    original: cuerpo.subarray(largoMiniatura) as T,
+  };
+}
+
 export type ResultadoTexto = { ok: true; valor: string } | { ok: false; error: string };
 
 function validarTexto(texto: unknown, etiqueta: string, maximo: number): ResultadoTexto {

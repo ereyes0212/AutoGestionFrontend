@@ -43,11 +43,12 @@ type Props = {
 type Seleccion = { archivo: File; leida: FotoLeida; vistaPrevia: string };
 
 /**
- * Envía la foto a /api/fotos/subir (el servidor la guarda en S3).
+ * Envía la foto a /api/fotos/subir (el servidor la guarda en S3), igual que los videos: cuerpo
+ * crudo y datos en cabeceras. El cuerpo es la miniatura seguida de la foto original.
  * Se usa XMLHttpRequest para poder mostrar el progreso de la subida.
  */
 function enviarFoto(
-  datos: FormData,
+  datos: { archivo: File; leida: FotoLeida; nombre: string; categoriaId: string },
   onProgreso: (cargado: number, total: number) => void,
   xhrRef: React.MutableRefObject<XMLHttpRequest | null>,
 ): Promise<void> {
@@ -55,7 +56,13 @@ function enviarFoto(
     const xhr = new XMLHttpRequest();
     xhrRef.current = xhr;
     xhr.open("POST", "/api/fotos/subir");
-    xhr.setRequestHeader("X-Foto-Subida", "1");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Foto-Nombre", encodeURIComponent(datos.nombre));
+    xhr.setRequestHeader("X-Foto-Archivo", encodeURIComponent(datos.archivo.name));
+    xhr.setRequestHeader("X-Foto-Categoria", datos.categoriaId);
+    xhr.setRequestHeader("X-Foto-Miniatura-Bytes", String(datos.leida.miniatura.size));
+    xhr.setRequestHeader("X-Foto-Ancho", String(datos.leida.ancho));
+    xhr.setRequestHeader("X-Foto-Alto", String(datos.leida.alto));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgreso(e.loaded, e.total);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) return resolve();
@@ -69,7 +76,7 @@ function enviarFoto(
     };
     xhr.onerror = () => reject(new Error("Error de red al subir la foto"));
     xhr.onabort = () => reject(new Error("Subida cancelada"));
-    xhr.send(datos);
+    xhr.send(new Blob([datos.leida.miniatura, datos.archivo]));
   });
 }
 
@@ -154,19 +161,15 @@ export default function SubirFotoDialog({
     if (!nombreValido.ok) return setError(nombreValido.error);
     if (!categoriaId) return setError("Elige una categoría");
 
-    const datos = new FormData();
-    datos.append("archivo", seleccion.archivo, seleccion.archivo.name);
-    datos.append("miniatura", seleccion.leida.miniatura, "miniatura.jpg");
-    datos.append("nombre", nombreValido.valor);
-    datos.append("categoriaId", categoriaId);
-    datos.append("ancho", String(seleccion.leida.ancho));
-    datos.append("alto", String(seleccion.leida.alto));
-
     setError(null);
     setSubiendo(true);
     setProgreso({ cargado: 0, total: seleccion.archivo.size });
     try {
-      await enviarFoto(datos, (cargado, total) => setProgreso({ cargado, total }), xhrRef);
+      await enviarFoto(
+        { archivo: seleccion.archivo, leida: seleccion.leida, nombre: nombreValido.valor, categoriaId },
+        (cargado, total) => setProgreso({ cargado, total }),
+        xhrRef,
+      );
       toast({ title: "Foto subida", description: `"${nombreValido.valor}" ya está en la biblioteca.` });
       reiniciar();
       onOpenChange(false);
