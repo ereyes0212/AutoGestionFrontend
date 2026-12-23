@@ -84,6 +84,8 @@ model Empleados {
   EventoFactura    EventoFactura[]
   MovimientoInsumo MovimientoInsumo[] @relation("InsumoSolicitante")
   VideosCreados    Video[]            @relation("VideosCreados")
+  FotosCreadas     Foto[]             @relation("FotosCreadas")
+  CategoriasFoto   CategoriaFoto[]    @relation("CategoriasFotoCreadas")
 
   @@index([jefe_id])
   @@index([puesto_id])
@@ -842,5 +844,44 @@ model Video {
 
   @@index([estado])
   @@index([creadoAt])
+  @@index([creadorEmpleadoId])
+}
+
+// ─── Biblioteca de fotos ─────────────────────────────────────────────────────
+
+model CategoriaFoto {
+  id                String   @id @db.VarChar(36)
+  // utf8mb4_unicode_ci: el índice único no distingue mayúsculas ni tildes ("Política" = "politica")
+  nombre            String   @unique @db.VarChar(100)
+  creadorEmpleadoId String   @db.VarChar(36)
+  creadoAt          DateTime @default(now()) @db.DateTime(6)
+
+  creador Empleados @relation("CategoriasFotoCreadas", fields: [creadorEmpleadoId], references: [id])
+  fotos   Foto[]
+
+  @@index([creadorEmpleadoId])
+}
+
+model Foto {
+  id                String   @id @db.VarChar(36)
+  nombre            String   @db.VarChar(200)
+  categoriaId       String   @db.VarChar(36)
+  nombreOriginal    String   @db.VarChar(255)
+  tipoMime          String   @db.VarChar(50)
+  tamanoBytes       Int
+  ancho             Int?
+  alto              Int?
+  claveOriginal     String   @db.VarChar(512)
+  claveMiniatura    String   @db.VarChar(512)
+  creadorEmpleadoId String   @db.VarChar(36)
+  creadoAt          DateTime @default(now()) @db.DateTime(6)
+  actualizadoAt     DateTime @updatedAt @db.DateTime(6)
+
+  categoria CategoriaFoto @relation(fields: [categoriaId], references: [id])
+  creador   Empleados     @relation("FotosCreadas", fields: [creadorEmpleadoId], references: [id])
+
+  @@index([categoriaId, creadoAt])
+  @@index([creadoAt])
+  @@index([nombre])
   @@index([creadorEmpleadoId])
 }
